@@ -156,6 +156,15 @@ public sealed class ZipUtil : IZipUtil
         if (plan.BaseName is not null && plan.Entries.Count == 0)
             CreateDirectoryEntry(zip, plan.BaseName + '/', plan.Source, options);
 
+        var inputOptions = new FileStreamOptions
+        {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read,
+            BufferSize = options.BufferSize,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+        };
+
         foreach (FileSystemInfo item in plan.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -176,15 +185,6 @@ public sealed class ZipUtil : IZipUtil
             ZipArchiveEntry entry = zip.CreateEntry(entryName, options.CompressionLevel);
             if (options.PreserveTimestamps)
                 entry.LastWriteTime = ClampZipTimestamp(file.LastWriteTimeUtc);
-
-            var inputOptions = new FileStreamOptions
-            {
-                Mode = FileMode.Open,
-                Access = FileAccess.Read,
-                Share = FileShare.Read,
-                BufferSize = options.BufferSize,
-                Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-            };
 
             await using FileStream input = file.Open(inputOptions);
             await using Stream output = entry.Open();
@@ -222,6 +222,15 @@ public sealed class ZipUtil : IZipUtil
             PreflightDestination(state.Plans, state.RootPath, state.Options);
         }, (Plans: plans, RootPath: rootPath, Options: options), cancellationToken).ConfigureAwait(false);
 
+        var outputOptions = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = options.BufferSize,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+        };
+
         foreach (ExtractionPlan plan in plans)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -240,15 +249,6 @@ public sealed class ZipUtil : IZipUtil
 
             try
             {
-                var outputOptions = new FileStreamOptions
-                {
-                    Mode = FileMode.CreateNew,
-                    Access = FileAccess.Write,
-                    Share = FileShare.None,
-                    BufferSize = options.BufferSize,
-                    Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                };
-
                 await using (Stream input = plan.Entry.Open())
                 await using (var output = new FileStream(temporaryPath, outputOptions))
                 {
@@ -423,9 +423,12 @@ public sealed class ZipUtil : IZipUtil
             return;
 
         string current = Path.TrimEndingDirectorySeparator(rootPath);
-        foreach (string segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        foreach (Range segment in relative.AsSpan().SplitAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]))
         {
-            current = Path.Combine(current, segment);
+            if (segment.Start.Value == segment.End.Value)
+                continue;
+
+            current = Path.Join(current.AsSpan(), relative.AsSpan(segment));
             if (File.Exists(current))
                 throw new IOException($"A file blocks an archive directory: {current}");
 
@@ -446,9 +449,12 @@ public sealed class ZipUtil : IZipUtil
         if (relative == ".")
             return;
 
-        foreach (string segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        foreach (Range segment in relative.AsSpan().SplitAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]))
         {
-            current = Path.Combine(current, segment);
+            if (segment.Start.Value == segment.End.Value)
+                continue;
+
+            current = Path.Join(current.AsSpan(), relative.AsSpan(segment));
             if (Directory.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException($"An extraction directory is a reparse point: {current}");
         }
