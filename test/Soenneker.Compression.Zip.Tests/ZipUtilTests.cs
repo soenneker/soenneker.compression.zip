@@ -101,6 +101,32 @@ public sealed class ZipUtilTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Extract_RejectsFileAsParentBeforeWritingFiles(CancellationToken cancellationToken)
+    {
+        string destination = CreateTempDirectory();
+        try
+        {
+            await using var stream = new MemoryStream();
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                await WriteEntry(archive, "valid.txt", "valid", cancellationToken);
+                await WriteEntry(archive, "folder/nested/file.txt", "child", cancellationToken);
+                await WriteEntry(archive, "folder", "parent", cancellationToken);
+            }
+
+            stream.Position = 0;
+            async Task Extract() => await _util.Extract(stream, destination, cancellationToken: cancellationToken);
+
+            await Assert.That(Extract).Throws<InvalidDataException>();
+            await Assert.That(Directory.GetFileSystemEntries(destination).Length).IsEqualTo(0);
+        }
+        finally
+        {
+            Directory.Delete(destination, recursive: true);
+        }
+    }
+
+    [Test]
     public async ValueTask Extract_RejectsPathTraversalBeforeWritingFiles(CancellationToken cancellationToken)
     {
         string root = CreateTempDirectory();

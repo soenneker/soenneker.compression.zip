@@ -317,13 +317,12 @@ public sealed class ZipUtil : IZipUtil
     private static List<ExtractionPlan> BuildExtractionPlan(ZipArchive archive, string rootPath, ZipExtractionOptions options,
         CancellationToken cancellationToken)
     {
-        var plans = new List<ExtractionPlan>(archive.Entries.Count);
-        var destinations = new HashSet<string>(_pathComparer);
-        var fileDestinations = new HashSet<string>(_pathComparer);
-        long totalSize = 0;
-
         if (options.MaximumEntryCount is int maximumEntryCount && archive.Entries.Count > maximumEntryCount)
             throw new InvalidDataException($"The archive contains {archive.Entries.Count} entries, exceeding the configured limit of {maximumEntryCount}.");
+
+        var plans = new List<ExtractionPlan>(archive.Entries.Count);
+        var destinations = new Dictionary<string, bool>(archive.Entries.Count, _pathComparer);
+        long totalSize = 0;
 
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
@@ -339,7 +338,7 @@ public sealed class ZipUtil : IZipUtil
 
             bool isDirectory = entryName.EndsWith('/') || entryName.EndsWith('\\') || entry.Name.Length == 0;
             string destinationPath = GetSafeDestinationPath(rootPath, entryName);
-            if (!destinations.Add(destinationPath))
+            if (!destinations.TryAdd(destinationPath, isDirectory))
                 throw new InvalidDataException($"Multiple archive entries resolve to the same destination: {entryName}");
 
             if (!isDirectory)
@@ -363,18 +362,22 @@ public sealed class ZipUtil : IZipUtil
                 if (options.MaximumCompressionRatio is double maximumRatio && GetCompressionRatio(entry) > maximumRatio)
                     throw new InvalidDataException($"Archive entry exceeds the configured compression ratio limit: {entryName}");
 
-                fileDestinations.Add(destinationPath);
             }
 
             plans.Add(new ExtractionPlan(entry, destinationPath, isDirectory, entry.LastWriteTime));
         }
 
-        foreach (string filePath in fileDestinations)
+        var lookup = destinations.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (ExtractionPlan plan in plans)
         {
-            string? parent = Path.GetDirectoryName(filePath);
-            while (parent is not null && parent.StartsWith(rootPath, _pathComparison))
+            if (plan.IsDirectory)
+                continue;
+
+            string filePath = plan.DestinationPath;
+            ReadOnlySpan<char> parent = Path.GetDirectoryName(filePath.AsSpan());
+            while (parent.StartsWith(rootPath, _pathComparison))
             {
-                if (fileDestinations.Contains(parent))
+                if (lookup.TryGetValue(parent, out bool directory) && !directory)
                     throw new InvalidDataException($"An archive entry is both a file and a parent directory: {filePath}");
 
                 parent = Path.GetDirectoryName(parent);
@@ -462,8 +465,23 @@ public sealed class ZipUtil : IZipUtil
 
     private static string GetSafeDestinationPath(string rootPath, string entryName)
     {
-        string normalized = entryName.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
-        string destinationPath = Path.GetFullPath(Path.Combine(rootPath, normalized));
+        // The normalized root already ends in a separator. Keep Path.Combine semantics for rooted entries.
+        char separator = OperatingSystem.IsWindows() ? '/' : '\\';
+        string combined;
+        if (Path.IsPathRooted(entryName) || entryName.StartsWith(separator))
+        {
+            combined = Path.Combine(rootPath, entryName.Replace(separator, Path.DirectorySeparatorChar));
+        }
+        else
+        {
+            combined = string.Create(rootPath.Length + entryName.Length, (rootPath, entryName, separator), static (buffer, state) =>
+            {
+                state.rootPath.AsSpan().CopyTo(buffer);
+                state.entryName.AsSpan().Replace(buffer[state.rootPath.Length..], state.separator, Path.DirectorySeparatorChar);
+            });
+        }
+
+        string destinationPath = Path.GetFullPath(combined);
         if (!destinationPath.StartsWith(rootPath, _pathComparison))
             throw new InvalidDataException($"Archive entry path escapes the destination directory: {entryName}");
 
@@ -547,8 +565,9 @@ public sealed class ZipUtil : IZipUtil
 
     private static string GetTemporaryPath(string destinationPath)
     {
-        string directory = Path.GetDirectoryName(destinationPath)!;
-        return Path.Combine(directory, $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
+        ReadOnlySpan<char> fileName = Path.GetFileName(destinationPath.AsSpan());
+        ReadOnlySpan<char> directory = destinationPath.AsSpan(0, destinationPath.Length - fileName.Length);
+        return $"{directory}.{fileName}.{Guid.NewGuid():N}.tmp";
     }
 
     private static void Validate(ZipCompressionOptions options)
