@@ -21,6 +21,22 @@ namespace Soenneker.Compression.Zip;
 
 public sealed class ZipUtil : IZipUtil
 {
+    private static readonly Action<ILogger, string, string, Exception?> _logCompressFile =
+        LoggerMessage.Define<string, string>(LogLevel.Information, default,
+            "Compressing directory {SourceDirectory} to {ArchivePath}");
+
+    private static readonly Action<ILogger, string, Exception?> _logCompressStream =
+        LoggerMessage.Define<string>(LogLevel.Information, default,
+            "Compressing directory {SourceDirectory} to a stream");
+
+    private static readonly Action<ILogger, string, string, Exception?> _logExtractFile =
+        LoggerMessage.Define<string, string>(LogLevel.Information, default,
+            "Extracting archive {ArchivePath} to {DestinationDirectory}");
+
+    private static readonly Action<ILogger, string, Exception?> _logExtractStream =
+        LoggerMessage.Define<string>(LogLevel.Information, default,
+            "Extracting a ZIP stream to {DestinationDirectory}");
+
     private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private static readonly StringComparison _pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -59,7 +75,7 @@ public sealed class ZipUtil : IZipUtil
         if (!options.Overwrite && await _fileUtil.Exists(destinationPath, cancellationToken).ConfigureAwait(false))
             throw new IOException($"The destination archive already exists: {destinationPath}");
 
-        _logger.LogInformation("Compressing directory {SourceDirectory} to {ArchivePath}", sourceDirectory, destinationPath);
+        _logCompressFile(_logger, sourceDirectory, destinationPath, null);
 
         string fullSourcePath = Path.GetFullPath(sourceDirectory);
         if (options.Overwrite && !IsWithinDirectory(fullSourcePath, destinationPath))
@@ -107,7 +123,7 @@ public sealed class ZipUtil : IZipUtil
 
         options ??= new ZipCompressionOptions();
         Validate(options);
-        _logger.LogInformation("Compressing directory {SourceDirectory} to a stream", sourceDirectory);
+        _logCompressStream(_logger, sourceDirectory, null);
         return CompressCore(sourceDirectory, destination, options, null, null, cancellationToken);
     }
 
@@ -121,7 +137,7 @@ public sealed class ZipUtil : IZipUtil
         Validate(options);
 
         string fullArchivePath = Path.GetFullPath(archivePath);
-        _logger.LogInformation("Extracting archive {ArchivePath} to {DestinationDirectory}", fullArchivePath, destinationDirectory);
+        _logExtractFile(_logger, fullArchivePath, destinationDirectory, null);
 
         await using FileStream archive = _fileUtil.OpenRead(fullArchivePath, log: false);
         await ExtractCore(archive, destinationDirectory, options, cancellationToken).ConfigureAwait(false);
@@ -137,7 +153,7 @@ public sealed class ZipUtil : IZipUtil
 
         options ??= new ZipExtractionOptions();
         Validate(options);
-        _logger.LogInformation("Extracting a ZIP stream to {DestinationDirectory}", destinationDirectory);
+        _logExtractStream(_logger, destinationDirectory, null);
         return ExtractCore(archive, destinationDirectory, options, cancellationToken);
     }
 
