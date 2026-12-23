@@ -1,3 +1,4 @@
+using Soenneker.Utils.Directory.Abstract;
 using Soenneker.Utils.File.Abstract;
 using Soenneker.Compression.Zip.Abstract;
 using ZipExtractionOptions = Soenneker.Compression.Zip.Options.ZipExtractionOptions;
@@ -29,13 +30,13 @@ public sealed class ZipUtilTests : HostedUnitTest
     public async ValueTask CompressAndExtract_RoundTripsNestedFilesAndEmptyDirectories(CancellationToken cancellationToken)
     {
         string root = CreateTempDirectory();
-        string source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+        string source = (await _fileUtil.CreateDirectory(Path.Combine(root, "source"), cancellationToken: cancellationToken)).FullName;
         string archive = Path.Combine(root, "archive.zip");
         string destination = Path.Combine(root, "destination");
 
         try
         {
-            Directory.CreateDirectory(Path.Combine(source, "nested", "empty"));
+            await Resolve<IDirectoryUtil>(true).Create(Path.Combine(source, "nested", "empty"), cancellationToken: cancellationToken);
             await _fileUtil.Write(Path.Combine(source, "root.txt"), "root payload", cancellationToken: cancellationToken);
             await _fileUtil.Write(Path.Combine(source, "nested", "data.bin"), [0, 1, 2, 3, 255], cancellationToken: cancellationToken);
 
@@ -45,11 +46,11 @@ public sealed class ZipUtilTests : HostedUnitTest
             await Assert.That(await _fileUtil.Read(Path.Combine(destination, "root.txt"), cancellationToken: cancellationToken)).IsEqualTo("root payload");
             await Assert.That(await _fileUtil.ReadToBytes(Path.Combine(destination, "nested", "data.bin"), cancellationToken: cancellationToken))
                 .IsEquivalentTo(new byte[] { 0, 1, 2, 3, 255 });
-            await Assert.That(Directory.Exists(Path.Combine(destination, "nested", "empty"))).IsTrue();
+            await Assert.That(await Resolve<IDirectoryUtil>(true).Exists(Path.Combine(destination, "nested", "empty"), cancellationToken)).IsTrue();
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(root);
         }
     }
 
@@ -69,7 +70,7 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(source, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(source);
         }
     }
 
@@ -95,8 +96,8 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(source, recursive: true);
-            Directory.Delete(destination, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(source);
+            await Resolve<IDirectoryUtil>(true).Delete(destination);
         }
     }
 
@@ -122,7 +123,7 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(destination, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(destination);
         }
     }
 
@@ -151,7 +152,7 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(root, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(root);
         }
     }
 
@@ -175,7 +176,7 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(destination, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(destination);
         }
     }
 
@@ -200,7 +201,7 @@ public sealed class ZipUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(destination, recursive: true);
+            await Resolve<IDirectoryUtil>(true).Delete(destination);
         }
     }
 
